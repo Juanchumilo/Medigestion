@@ -56,6 +56,8 @@ MediGestión
         smtp.send_message(msg)
 
 def obtener_slots_libres(fecha_str):
+    from datetime import datetime, timedelta
+
     # 1. Determinar día de la semana (0-6)
     fecha_obj = datetime.strptime(fecha_str, "%Y-%m-%d")
     dia_semana = fecha_obj.weekday()
@@ -63,9 +65,11 @@ def obtener_slots_libres(fecha_str):
     conn = get_connection()
     cursor = conn.cursor()
 
-    # 2. SQL CORREGIDO: Traemos las 3 tablas con JOIN y tus nuevas columnas
+    # 2. SQL CORREGIDO A TU ESTRUCTURA REAL (image_9b759c.png)
     sql = """
-        SELECT m.id, m.nombre, m.apellido, hm.hora_real_ingreso, hm.hora_real_salida
+        SELECT m.id, m.nombre, m.apellido, 
+        hm.hora_ingreso, hm.hora_ingreso_tp, 
+        hm.hora_salida, hm.hora_salida_tp
         FROM medicos m
         JOIN horario_dias hd ON hd.medico_id = m.id
         JOIN horario_medicos hm ON hm.medico_id = m.id
@@ -79,30 +83,54 @@ def obtener_slots_libres(fecha_str):
     citas_existentes = cursor.fetchall()
     
     # Creamos un conjunto de "médico_id:hora"
-    ocupados = {f"{c['medico_id']}:{c['hora']}" for c in citas_existentes}
+    ocupados = set()
+    for c in citas_existentes:
+        if c['hora'] is not None:
+            # Tomamos solo los primeros 5 caracteres "HH:MM" de la cita
+            hora_limpia = str(c['hora'])[:5] 
+            ocupados.add(f"{c['medico_id']}:{hora_limpia}")
 
     slots_finales = set() 
 
+    # --- Traductor de tu formato INT + ENUM a formato de 24h ---
+    def convertir_a_24h(hora_int, tp):
+        h = int(hora_int)
+        # Convertir PM a formato 24h (excepto las 12 PM que es mediodía)
+        if tp == 'PM' and h != 12:
+            h += 12
+        # Convertir 12 AM a las 00 horas
+        elif tp == 'AM' and h == 12:
+            h = 0
+        return f"{h:02d}:00:00"
+    # -----------------------------------------------------------
+
     # 4. Generar slots de 30 min
     for med in medicos_del_dia:
-        h_inicio = datetime.strptime(str(med['hora_real_ingreso']), "%H:%M:%S")
-        h_fin = datetime.strptime(str(med['hora_real_salida']), "%H:%M:%S")
+        # Validación: Si falta el número o el AM/PM, lo saltamos
+        if med['hora_ingreso'] is None or med['hora_salida'] is None:
+            continue
+
+        # Usamos el traductor
+        ingreso_str = convertir_a_24h(med['hora_ingreso'], med['hora_ingreso_tp'])
+        salida_str = convertir_a_24h(med['hora_salida'], med['hora_salida_tp'])
+
+        h_inicio = datetime.strptime(ingreso_str, "%H:%M:%S")
+        h_fin = datetime.strptime(salida_str, "%H:%M:%S")
         
-        # FIX PARA EL TURNO DE MEDIANOCHE (00:00:00)
+        # Turno de medianoche
         if h_fin <= h_inicio:
             h_fin += timedelta(days=1)
         
         actual = h_inicio
         while actual < h_fin:
             hora_formateada = actual.strftime("%H:%M")
-            # Si ese médico NO está ocupado a esa hora, el slot es libre
             if f"{med['id']}:{hora_formateada}" not in ocupados:
                 slots_finales.add(hora_formateada)
             actual += timedelta(minutes=30)
 
     cursor.close()
     conn.close()
-    return sorted(list(slots_finales)) # Devolvemos las horas ordenadas
+    return sorted(list(slots_finales))
 
 def token_requerido(f):
     @wraps(f)
@@ -418,12 +446,12 @@ def paciente(id):
     #Form Gestion de Citas
     if request.method == 'POST': 
         accion = request.form["accion"]
-        id_codigo = request.form["codigo_cita"]
         conn=get_connection()
         cursor=conn.cursor()
 
         # ---------- ACCIÓN BUSCAR ----------
         if accion == "buscar":
+            id_codigo = request.form["codigo_cita"]
             if id_codigo:
                 return redirect(url_for('paciente', id=id, codigo=id_codigo))
             else:
@@ -440,14 +468,10 @@ def paciente(id):
 
             #Conteo de citas actuales
             if len(citas_diarias) < len(fun_ad.config()):
-                hora_str = request.form["hora"]
+                hora_str = request.form["hora_cita"]
                 motivo = request.form["motivo_cita"].capitalize()
 
                 if fecha_str and hora_str and motivo:
-
-                    if not fecha_str or not hora_str:
-                        flash("Fecha y hora obligatorias",'cita')
-                        return redirect(url_for('paciente', id=id))
 
                     # 2) convertir la fecha y sacar día de la semana (lunes=0 ... domingo=6)
                     try:
@@ -1473,6 +1497,8 @@ def crear_usuario(id):
                         try:
                             cursor.execute(sql,(nombre,apellido,email,password,fecha_nacimiento,telefono,tipo_documento,documento,rh,genero))
                             conn.commit()
+                            cursor.close()
+                            conn.close()
 
                         except pymysql.err.IntegrityError as e:
                             error_msg = str(e)
@@ -1491,9 +1517,6 @@ def crear_usuario(id):
 
                             return redirect(url_for("crear_usuario",id=session['usuario']['id']))
 
-                        finally:
-                            conn.close()
-                            cursor.close()
 
                         flash('Usuario - Paciente creado exitosamente','usuario')
                         return redirect(url_for('admin',id=session['usuario']['id']))
@@ -1516,6 +1539,8 @@ def crear_usuario(id):
                         try:
                             cursor.execute(sql,(nombre,apellido,email,password,telefono,documento))
                             conn.commit()
+                            cursor.close()
+                            conn.close()
 
                         except pymysql.err.IntegrityError as e:
                             error_msg = str(e)
@@ -1534,9 +1559,6 @@ def crear_usuario(id):
 
                             return redirect(url_for("crear_usuario",id=session['usuario']['id']))
 
-                        finally:
-                            conn.close()
-                            cursor.close()
 
                         flash('Usuario - Medico creado exitosamente','usuario')
                         return redirect(url_for('admin',id=session['usuario']['id']))
@@ -1550,10 +1572,14 @@ def crear_usuario(id):
                         password=bcrypt.hashpw(request.form['a_password'].encode(), bcrypt.gensalt())
 
                         sql='INSERT INTO admintb (nombre,apellido,email,password) VALUES (%s,%s,%s,%s)'
+                        conn=get_connection()
+                        cursor=conn.cursor()
 
                         try:
                             cursor.execute(sql,(nombre,apellido,email,password))
                             conn.commit()
+                            cursor.close()
+                            conn.close()
 
                         except pymysql.err.IntegrityError as e:
                             error_msg = str(e)
@@ -1572,9 +1598,6 @@ def crear_usuario(id):
 
                             return redirect(url_for("crear_usuario",id=session['usuario']['id']))
 
-                        finally:
-                            conn.close()
-                            cursor.close()
 
                         flash('Usuario - Admin creado exitosamente','usuario')
                         return redirect(url_for('admin',id=session['usuario']['id']))
@@ -1644,7 +1667,6 @@ def page_not_found(e):
 
 #------> API Consultar Horas Disponibles para Crear una Cita <----------#
 @app.route('/api/horas_disponibles', methods=['GET'])
-@token_requerido
 def api_horas_disponibles():
     #Se recibe la fecha
     fecha_str = request.args.get('fecha')
