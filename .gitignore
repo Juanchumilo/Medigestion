@@ -11,3 +11,6 @@ instance/
 .env
 .env.*
 *.env
+!.env.example
+
+.idea/

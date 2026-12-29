@@ -90,10 +90,10 @@
 
             <form method="POST" action="{{ url_for('paciente', id=session['usuario']['id']) }}">
                 <label for="fecha">Fecha de la Cita</label>
-                <input type="date" id="fecha" name="fecha" min="{{hoy}}">
+                <input type="date" id="fecha" name="fecha" min="{{hoy}}" >
 
                 <label for="hora">Hora de la Cita</label>
-                <select id="selector-horas" name="hora">
+                <select id="selector-horas" name="hora_cita" >
                     <option value="">Seleccione una fecha primero</option>
                 </select>
 
@@ -171,6 +171,11 @@
                     .catch(error => console.error('Error:', error));
             });
         </script>
+
+
+
+
+
     </body>
 
 
@@ -180,3 +185,4 @@
         <p>Juan Camilo Bernal</p>
     </footer>
 </html>
+
